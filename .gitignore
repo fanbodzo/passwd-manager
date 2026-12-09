@@ -4,3 +4,10 @@
 **/node_modules/
 **/.env
 **/application-local.properties
+# sekrety (jwt.secret, klucz AES) sa w ~/.passwd-manager, just in case
+**/secrets.properties
+# wynik build-exe.ps1
+/dist/
+
+# zbudowany frontend (npm run build) - generowany przez build-exe.ps1, jak target/
+/api-gateway/src/main/resources/static/

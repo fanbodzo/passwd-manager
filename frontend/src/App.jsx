@@ -1,83 +1,60 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useState } from 'react';
 import Login from './components/Login';
 import Register from './components/Register';
+import LockScreen from './components/LockScreen';
 import Vault from './components/Vault';
+import { getSession } from './utils/session';
 
+// wybiera ekran: logowanie / rejestracja / blokada / sejf
 function App() {
-  const [currentView, setCurrentView] = useState('login');
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+    const [session, setSession] = useState(getSession); // { email } albo null
+    // flaga w localStorage, zeby odswiezenie strony nie omijalo blokady
+    const [locked, setLocked] = useState(localStorage.getItem('locked') === 'yes');
+    const [screen, setScreen] = useState('login');
+    const [notice, setNotice] = useState('');
 
-  const [theme, setTheme] = useState(
-      localStorage.getItem('savedTheme') || 'theme-dark'
-  );
+    const login = () => {
+        localStorage.removeItem('locked');
+        setLocked(false);
+        setNotice('');
+        setSession(getSession());
+    };
 
-  // 🔥 INIT: sprawdź czy user ma token
-  useEffect(() => {
-    const token = localStorage.getItem('token');
+    // useCallback = ta sama funkcja przy kazdym renderze, inaczej licznik blokady startowalby od nowa
+    const lock = useCallback(() => {
+        localStorage.setItem('locked', 'yes');
+        setLocked(true);
+    }, []);
 
-    if (token) {
-      setIsAuthenticated(true);
-      setCurrentView('vault');
+    const unlock = () => {
+        localStorage.removeItem('locked');
+        setLocked(false);
+    };
+
+    const logout = (message = '') => {
+        localStorage.removeItem('token');
+        localStorage.removeItem('locked');
+        setSession(null);
+        setLocked(false);
+        setNotice(message);
+        setScreen('login');
+    };
+
+    if (session && locked) {
+        return <LockScreen email={session.email} onUnlock={unlock} onLogout={logout} />;
     }
-  }, []);
-
-  // theme handler
-  useEffect(() => {
-    document.body.className = theme;
-    localStorage.setItem('savedTheme', theme);
-  }, [theme]);
-
-  // 🔐 LOGIN SUCCESS (po OTP verify)
-  const handleLogin = () => {
-    setIsAuthenticated(true);
-    setCurrentView('vault');
-  };
-
-  // 🚪 LOGOUT
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    setIsAuthenticated(false);
-    setCurrentView('login');
-  };
-
-  return (
-      <div className="container">
-        <header>
-          <h1>🔒 VaultManager</h1>
-
-          <div className="theme-switcher">
-            <button onClick={() => setTheme('theme-light')}>Jasny</button>
-            <button onClick={() => setTheme('theme-dark')}>Ciemny</button>
-            <button onClick={() => setTheme('theme-czerwony')} className="czerwony-btn">
-              Czerwony
-            </button>
-            <button onClick={() => setTheme('theme-zielony')} className="zielony-btn">
-              Zielony
-            </button>
-          </div>
-        </header>
-
-        <main>
-          {currentView === 'login' && (
-              <Login
-                  onLogin={() => setCurrentView('vault')}
-                  onGoToRegister={() => setCurrentView('register')}
-              />
-          )}
-
-          {currentView === 'register' && (
-              <Register
-                  onRegisterSuccess={() => setCurrentView('login')}
-                  onGoToLogin={() => setCurrentView('login')}
-              />
-          )}
-
-          {currentView === 'vault' && (
-              <Vault onLogout={() => setCurrentView('login')} />
-          )}
-        </main>
-      </div>
-  );
+    if (session) {
+        return <Vault email={session.email} onLock={lock} onLogout={logout} />;
+    }
+    if (screen === 'register') {
+        return (
+            <Register
+                onRegistered={() => { setNotice('Konto utworzone. Możesz się zalogować.'); setScreen('login'); }}
+                onGoToLogin={() => setScreen('login')}
+            />
+        );
+    }
+    return <Login notice={notice} onLogin={login} onGoToRegister={() => setScreen('register')} />;
 }
 
 export default App;

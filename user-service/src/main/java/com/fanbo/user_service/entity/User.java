@@ -30,4 +30,11 @@ public class User {
 
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    //ochrona przed zgadywaniem kodu OTP: 3 bledne kody = konto zablokowane na 5 minut
+    //(default 0, zeby Hibernate mogl dodac kolumne do tabeli, w ktorej juz sa uzytkownicy)
+    @Column(nullable = false, columnDefinition = "integer default 0")
+    private int failedOtpAttempts;
+
+    private LocalDateTime lockedUntil;
+
 }

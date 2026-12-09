@@ -1,163 +1,97 @@
 import { useState } from 'react';
 
-export default function Login({ onLogin, onGoToRegister }) {
+// krok 1: email + haslo -> backend wysyla kod OTP mailem
+// krok 2: kod OTP -> backend zwraca token JWT
+// 429 = 3 bledne kody, backend zablokowal konto na 5 minut
+
+const LOCKED = 'Konto jest zablokowane na 5 minut po 3 błędnych kodach. Spróbuj później.';
+
+export default function Login({ notice, onLogin, onGoToRegister }) {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [otp, setOtp] = useState('');
-
-    const [otpStep, setOtpStep] = useState(false);
+    const [code, setCode] = useState('');
+    const [codeSent, setCodeSent] = useState(false);
     const [error, setError] = useState('');
 
-    const handleLogin = async (e) => {
+    const sendCode = async (e) => {
         e.preventDefault();
         setError('');
-
         try {
             const response = await fetch('/api/auth/login', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    email,
-                    password
-                })
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password }),
             });
-
             if (response.ok) {
-                setOtpStep(true);
+                setCodeSent(true);
+            } else if (response.status === 429) {
+                setError(LOCKED);
             } else {
-                setError('Błędny email lub hasło.');
+                setError('Nieprawidłowy e-mail lub hasło.');
             }
-        } catch (err) {
-            console.error(err);
-            setError('Brak połączenia z API Gateway.');
+        } catch {
+            setError('Brak połączenia z serwerem.');
         }
     };
 
-    const handleVerifyOtp = async (e) => {
+    const verifyCode = async (e) => {
         e.preventDefault();
         setError('');
-
         try {
             const response = await fetch('/api/auth/login/verify', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    email,
-                    code: otp
-
-                })
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, code }),
             });
-
             if (response.ok) {
-                const token = await response.text();
-                localStorage.setItem('token', token);
+                localStorage.setItem('token', await response.text());
                 onLogin();
+            } else if (response.status === 429) {
+                setError(LOCKED);
             } else {
-                setError('Niepoprawny lub wygasły kod OTP');
-                setOtp('');
+                setError('Kod jest nieprawidłowy albo wygasł.');
             }
-        } catch (err) {
-            console.error(err);
-            setError('Błąd podczas weryfikacji OTP.');
+        } catch {
+            setError('Brak połączenia z serwerem.');
         }
     };
 
+    if (codeSent) {
+        return (
+            <main className="page narrow">
+                <h1>Kod z maila</h1>
+                <p>Wysłaliśmy 6-cyfrowy kod na {email}. Jest ważny 2 minuty.</p>
+                {error && <p className="error">{error}</p>}
+                <form onSubmit={verifyCode}>
+                    <label htmlFor="code">Kod</label>
+                    <input id="code" required autoFocus value={code} onChange={(e) => setCode(e.target.value)} />
+                    <div className="buttons">
+                        <button type="submit" className="primary">Zaloguj</button>
+                        <button type="button" onClick={() => setCodeSent(false)}>Wróć</button>
+                    </div>
+                </form>
+                <p className="hint">
+                    Środowisko testowe: maile trafiają do <a href="http://localhost:1080" target="_blank" rel="noreferrer">MailDev</a>.
+                </p>
+            </main>
+        );
+    }
+
     return (
-        <section className="card">
-            {!otpStep ? (
-                <>
-                    <h2>Zaloguj się</h2>
-
-                    {error && (
-                        <p style={{ color: '#ff4d4d', fontWeight: 'bold' }}>
-                            {error}
-                        </p>
-                    )}
-
-                    <form onSubmit={handleLogin}>
-                        <div className="input-group">
-                            <label>E-mail</label>
-                            <input
-                                type="email"
-                                required
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                            />
-                        </div>
-
-                        <div className="input-group">
-                            <label>Hasło</label>
-                            <input
-                                type="password"
-                                required
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                            />
-                        </div>
-
-                        <button
-                            type="submit"
-                            className="btn-primary"
-                            style={{ marginBottom: '10px' }}
-                        >
-                            Zaloguj
-                        </button>
-
-                        <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={onGoToRegister}
-                        >
-                            Nie masz konta? Zarejestruj się
-                        </button>
-                    </form>
-                </>
-            ) : (
-                <>
-                    <h2>Weryfikacja OTP</h2>
-
-                    <p>
-                        Na Twój adres email został wysłany kod
-                        weryfikacyjny.
-                    </p>
-
-                    {error && (
-                        <p style={{ color: '#ff4d4d', fontWeight: 'bold' }}>
-                            {error}
-                        </p>
-                    )}
-
-                    <form onSubmit={handleVerifyOtp}>
-                        <div className="input-group">
-                            <label>Kod OTP</label>
-                            <input
-                                type="text"
-                                required
-                                value={otp}
-                                onChange={(e) => setOtp(e.target.value)}
-                                placeholder="123456"
-                            />
-                        </div>
-
-                        <button
-                            type="submit"
-                            className="btn-primary"
-                        >
-                            Validate OTP
-                        </button>
-                        <button type="button" onClick={() => setOtpStep(false)}>
-                            Cofnij
-                        </button>
-                        <button type="button" onClick={handleLogin}>
-                            Wyślij kod ponownie
-                        </button>
-                    </form>
-                </>
-            )}
-        </section>
+        <main className="page narrow">
+            <h1>passwd – logowanie</h1>
+            {notice && <p className="info">{notice}</p>}
+            {error && <p className="error">{error}</p>}
+            <form onSubmit={sendCode}>
+                <label htmlFor="email">E-mail</label>
+                <input id="email" type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+                <label htmlFor="password">Hasło główne</label>
+                <input id="password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+                <div className="buttons">
+                    <button type="submit" className="primary">Dalej</button>
+                    <button type="button" onClick={onGoToRegister}>Załóż konto</button>
+                </div>
+            </form>
+        </main>
     );
 }

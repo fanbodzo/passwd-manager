@@ -1,232 +1,177 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { authFetch } from '../utils/authFetch';
+import { useAutoLock } from '../utils/autoLock';
+import { copyPassword } from '../utils/clipboard';
+import { collectTags, formatDate, matchesSearch, tagColor } from '../utils/vault';
+import EntryForm from './EntryForm';
 
-export default function Vault({ onLogout }) {
-    const [passwords, setPasswords] = useState([]);
-    const [isAdding, setIsAdding] = useState(false);
-    const [error, setError] = useState('');
+export default function Vault({ email, onLock, onLogout }) {
+    const [entries, setEntries] = useState([]);
+    const [revealed, setRevealed] = useState({}); // id wpisu -> odszyfrowane haslo
+    const [search, setSearch] = useState('');
+    const [activeTag, setActiveTag] = useState(null);
+    const [editing, setEditing] = useState(null); // null = brak formularza, 'new' = nowy wpis, obiekt = edytowany wpis
+    const [message, setMessage] = useState('');
 
-    const [revealedPasswords, setRevealedPasswords] = useState({});
+    const secondsLeft = Math.max(0, useAutoLock(onLock));
 
-    const [domainName, setDomainName] = useState('');
-    const [login, setLogin] = useState('');
-    const [passwordValue, setPasswordValue] = useState('');
-    const [pendingDelete, setPendingDelete] = useState(null);
+    // kazde zapytanie do sejfu idzie tedy: 401/403 = token wygasl -> wyloguj
+    const api = async (url, options) => {
+        const response = await authFetch(url, options);
+        if (response.status === 401 || response.status === 403) {
+            onLogout('Sesja wygasła. Zaloguj się ponownie.');
+            throw new Error('Sesja wygasła.');
+        }
+        if (!response.ok) {
+            throw new Error('Błąd serwera.');
+        }
+        return response;
+    };
 
-    const fetchPasswords = async () => {
+    const loadEntries = () =>
+        api('/api/vault/all')
+            .then((response) => response.json())
+            .then((data) => {
+                setEntries(data);
+                setRevealed({});
+            })
+            .catch((err) => setMessage(err.message));
+
+    // raz, po wejsciu do sejfu (jak @PostConstruct)
+    useEffect(() => { loadEntries(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // haslo jest odszyfrowywane na zadanie, lista z /all ich nie zawiera
+    const getPassword = async (id) => revealed[id] ?? (await api(`/api/vault/${id}/password`)).text();
+
+    const toggleReveal = async (id) => {
         try {
-            const response = await authFetch('/api/vault/all',);
-            if (response.ok) {
-                const data = await response.json();
-                setPasswords(data);
-                setRevealedPasswords({});
-            } else if (response.status === 401 || response.status === 403) {
-                onLogout();
-            } else {
-                setError('Błąd pobierania haseł z serwera.');
-            }
+            const password = revealed[id] ? null : await getPassword(id);
+            setRevealed((prev) => ({ ...prev, [id]: password }));
         } catch (err) {
-            setError('Brak połączenia z API Gateway.');
+            setMessage(err.message);
         }
     };
 
-    useEffect(() => {
-        fetchPasswords();
-    }, []);
+    const copy = async (entry) => {
+        try {
+            await copyPassword(await getPassword(entry.id));
+            setMessage(`Skopiowano hasło do ${entry.domainName}. Zniknie ze schowka za 30 s.`);
+        } catch (err) {
+            setMessage(err.message);
+        }
+    };
 
-    const handleRevealPassword = async (id) => {
-        if (revealedPasswords[id]) {
-            setRevealedPasswords(prev => {
-                const newState = { ...prev };
-                delete newState[id];
-                return newState;
+    const edit = async (entry) => {
+        try {
+            setEditing({ ...entry, password: await getPassword(entry.id) });
+        } catch (err) {
+            setMessage(err.message);
+        }
+    };
+
+    const remove = async (entry) => {
+        if (!window.confirm(`Usunąć wpis ${entry.domainName}?`)) return;
+        try {
+            await api(`/api/vault/delete/${entry.id}`, { method: 'DELETE' });
+            setMessage('Usunięto wpis.');
+            loadEntries();
+        } catch (err) {
+            setMessage(err.message);
+        }
+    };
+
+    const save = async (data) => {
+        const isNew = editing === 'new';
+        try {
+            await api(isNew ? '/api/vault/add' : `/api/vault/${editing.id}`, {
+                method: isNew ? 'POST' : 'PUT',
+                body: JSON.stringify(data),
             });
-            return;
-        }
-
-        try {
-            const response = await authFetch(`/api/vault/${id}/password`);
-            if (response.ok) {
-                const decryptedPassword = await response.text();
-                setRevealedPasswords(prev => ({ ...prev, [id]: decryptedPassword }));
-            } else {
-                setError('Nie udało się odszyfrować hasła.');
-            }
+            setEditing(null);
+            setMessage(isNew ? 'Dodano wpis.' : 'Zapisano zmiany.');
+            loadEntries();
         } catch (err) {
-            setError('Błąd serwera przy odszyfrowywaniu.');
+            setMessage(err.message);
         }
     };
 
-    const handleAddPassword = async (e) => {
-        e.preventDefault();
-        try {
-            const response = await authFetch('/api/vault/add', {
-                method: 'POST',
-                body: JSON.stringify({
-                    domainName,
-                    login,
-                    password: passwordValue
-                })
-            });
-
-            if (response.ok) {
-                setDomainName('');
-                setLogin('');
-                setPasswordValue('');
-                setIsAdding(false);
-                fetchPasswords();
-            } else {
-                setError('Nie udało się zapisać hasła.');
-            }
-        } catch (err) {
-            setError('Błąd serwera podczas zapisywania.');
-        }
-    };
-
-    const handleDeletePassword = async (id) => {
-        try {
-            const response = await authFetch(`/api/vault/delete/${id}`, {
-                method: 'DELETE'
-            });
-
-            if (response.ok) {
-                fetchPasswords();
-            } else {
-                setError('Nie udało się usunąć wpisu.');
-            }
-        } catch (err) {
-            setError('Błąd podczas usuwania.');
-        }
-    };
-
-    const copyToClipboard = (text) => {
-        navigator.clipboard.writeText(text);
-        alert('Hasło skopiowane do schowka!');
-    };
-
-    const handleLogout = () => {
-        localStorage.removeItem('token');
-        onLogout();
-    };
+    const tags = collectTags(entries);
+    const visible = entries.filter((entry) =>
+        (activeTag === null || entry.tags.includes(activeTag)) && matchesSearch(entry, search));
+    const countdown = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`;
 
     return (
-        <section className="card" style={{ width: '100%' }}>
-            <h2>Twoje Hasła</h2>
-            {error && <p style={{ color: '#ff4d4d', fontWeight: 'bold', marginBottom: '15px' }}>{error}</p>}
+        <main className="page">
+            <header className="top">
+                <h1>passwd</h1>
+                <span className="hint">{email}</span>
+                <span className={secondsLeft <= 60 ? 'countdown soon' : 'countdown'}>Blokada za {countdown}</span>
+                <button onClick={onLock}>Zablokuj</button>
+                <button onClick={() => onLogout()}>Wyloguj</button>
+            </header>
 
-            <ul id="password-list">
-                {passwords.map((item) => (
-                    <li key={item.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+            {message && <p className="info">{message}</p>}
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', marginBottom: '10px' }}>
-                            <div>
-                                <strong style={{ display: 'block', fontSize: '1.1rem' }}>{item.domainName}</strong>
-                                <small style={{ color: 'var(--text-muted)' }}>{item.login}</small>
-                            </div>
+            {editing ? (
+                <EntryForm
+                    key={editing === 'new' ? 'new' : editing.id}
+                    entry={editing === 'new' ? null : editing}
+                    onSave={save}
+                    onCancel={() => setEditing(null)}
+                />
+            ) : (
+                <button className="primary" onClick={() => setEditing('new')}>+ Dodaj hasło</button>
+            )}
 
-                            <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
-                                <button
-                                    className="btn-secondary"
-                                    onClick={() => handleRevealPassword(item.id)}
-                                    title="Pokaż/Ukryj hasło"
-                                >
-                                    {revealedPasswords[item.id] ? '🙈' : '👁️'}
-                                </button>
+            {/* list="tag-list" podpina <datalist> - przegladarka sama pokazuje rozwijana liste tagow i filtruje ja przy pisaniu */}
+            <input
+                className="search"
+                list="tag-list"
+                placeholder="Szukaj po nazwie, loginie lub tagu"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+            />
+            <datalist id="tag-list">
+                {tags.map((tag) => <option key={tag} value={tag} />)}
+            </datalist>
 
-                                {/* Przycisk kopiowania pojawia się TYLKO jak hasło jest odszyfrowane */}
-                                {revealedPasswords[item.id] && (
-                                    <button
-                                        className="btn-secondary"
-                                        onClick={() => copyToClipboard(revealedPasswords[item.id])}>
-                                        📋 Kopiuj
-                                    </button>
-                                )}
-
-                                <button
-                                    className="btn-secondary"
-                                    style={{ color: '#ff4d4d', borderColor: '#4d0000' }}
-                                    onClick={() => setPendingDelete(item.id)}>
-                                    🗑️ Usuń
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Miejsce na wyświetlanie hasła (gwiazdki albo odszyfrowane) */}
-                        <div style={{
-                            backgroundColor: 'var(--bg-color)',
-                            padding: '8px 12px',
-                            borderRadius: '4px',
-                            width: '100%',
-                            fontFamily: 'monospace',
-                            fontSize: '1.2rem',
-                            letterSpacing: revealedPasswords[item.id] ? 'normal' : '3px'
-                        }}>
-                            {revealedPasswords[item.id] ? revealedPasswords[item.id] : '••••••••'}
-                        </div>
-
-                    </li>
+            <div className="buttons">
+                <button className={activeTag === null ? 'active' : ''} onClick={() => setActiveTag(null)}>Wszystkie</button>
+                {tags.map((tag) => (
+                    <button
+                        key={tag}
+                        style={tagColor(tag)}
+                        className={activeTag === tag ? 'selected' : ''}
+                        onClick={() => setActiveTag(tag)}
+                    >
+                        {tag}
+                    </button>
                 ))}
+            </div>
 
-                {passwords.length === 0 && !error && (
-                    <p style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Brak zapisanych haseł w sejfie.</p>
-                )}
-            </ul>
-            {pendingDelete && (
-                <div
-                    onClick={() => setPendingDelete(null)}
-                    style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.6)",
-                        display:"flex", alignItems:"center", justifyContent:"center", zIndex:999 }}>
-                    <div
-                        onClick={e => e.stopPropagation()}
-                        style={{ background:"var(--card-bg)", border:"1px solid var(--border-color)",
-                            borderRadius:"8px", padding:"28px", maxWidth:"360px", width:"90%" }}>
-                        <h3 style={{ margin:"0 0 8px" }}>Usunąć wpis?</h3>
-                        <p style={{ margin:"0 0 20px", color:"var(--text-muted)", fontSize:"14px" }}>
-                            Tej operacji nie można cofnąć.
-                        </p>
-                        <div style={{ display:"flex", gap:"10px" }}>
-                            <button
-                                className="btn-secondary"
-                                style={{ flex:1 }}
-                                onClick={() => setPendingDelete(null)}>
-                                Anuluj
-                            </button>
-                            <button
-                                className="btn-secondary"
-                                style={{ flex:1, color:"#ff4d4d", borderColor:"#4d0000" }}
-                                onClick={() => { handleDeletePassword(pendingDelete); setPendingDelete(null); }}>
-                                Usuń
-                            </button>
-                        </div>
+            {visible.length === 0 && <p className="hint">Brak wpisów.</p>}
+
+            {visible.map((entry) => (
+                <div key={entry.id} className="entry">
+                    <div>
+                        <strong>{entry.domainName}</strong> <span className="hint">{entry.login}</span>
+                        <div>{entry.tags.map((tag) => <span key={tag} className="tag" style={tagColor(tag)}>{tag}</span>)}</div>
+                        <code>{revealed[entry.id] ?? '••••••••'}</code>
+                        {entry.createdAt && (
+                            <div className="hint">
+                                dodano {formatDate(entry.createdAt)}
+                                {entry.updatedAt && ` · zmieniono ${formatDate(entry.updatedAt)}`}
+                            </div>
+                        )}
+                    </div>
+                    <div className="buttons">
+                        <button onClick={() => toggleReveal(entry.id)}>{revealed[entry.id] ? 'Ukryj' : 'Pokaż'}</button>
+                        <button onClick={() => copy(entry)}>Kopiuj</button>
+                        <button onClick={() => edit(entry)}>Edytuj</button>
+                        <button className="danger" onClick={() => remove(entry)}>Usuń</button>
                     </div>
                 </div>
-            )}
-
-            {isAdding ? (
-                <form onSubmit={handleAddPassword} style={{ marginTop: '20px', padding: '15px', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
-                    <h3 style={{ marginBottom: '10px' }}>Dodaj nowy wpis</h3>
-                    <div className="input-group">
-                        <label>Domena / Serwis</label>
-                        <input type="text" required value={domainName} onChange={(e) => setDomainName(e.target.value)} />
-                    </div>
-                    <div className="input-group">
-                        <label>Login / E-mail</label>
-                        <input type="text" required value={login} onChange={(e) => setLogin(e.target.value)} />
-                    </div>
-                    <div className="input-group">
-                        <label>Hasło</label>
-                        <input type="password" required value={passwordValue} onChange={(e) => setPasswordValue(e.target.value)} />
-                    </div>
-                    <button type="submit" className="btn-primary" style={{ marginBottom: '10px' }}>Zapisz w sejfie</button>
-                    <button type="button" className="btn-secondary" onClick={() => setIsAdding(false)}>Anuluj</button>
-                </form>
-            ) : (
-                <button className="btn-primary" style={{ marginTop: '20px' }} onClick={() => setIsAdding(true)}>
-                    + Dodaj nowe hasło
-                </button>
-            )}
-
-            <button className="btn-secondary" style={{ marginTop: '10px' }} onClick={handleLogout}>Wyloguj</button>
-        </section>
+            ))}
+        </main>
     );
 }

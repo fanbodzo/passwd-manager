@@ -18,7 +18,10 @@ public class OtpController {
     @PostMapping("/validate")
     public ResponseEntity<String> validate(@RequestBody ValidateOtpRequest request) {
         try{
-            otpService.validateCode(request, LocalDateTime.now());
+            //validateCode nie rzuca wyjatku tylko zwraca false - trzeba sprawdzic wynik
+            if (!otpService.validateCode(request, LocalDateTime.now())) {
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("invalid code");
+            }
 
             return ResponseEntity.ok("successfully validated");
         }catch(Exception e){

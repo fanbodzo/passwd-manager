@@ -12,4 +12,5 @@ public interface VaultEntryRepository extends JpaRepository<VaultEntry, Long> {
     Optional<VaultEntry> findByDomainName(String domainName);
     Optional<VaultEntry> findByLogin(String login);
     List<VaultEntry> findByUserId(String userId);
+    Optional<VaultEntry> findByIdAndUserId(Long id, String userId);
 }
